@@ -1,3 +1,5 @@
+from typing import Literal
+from .search import search
 import hashlib
 import logging
 from pydantic import BaseModel, ValidationError
@@ -298,47 +300,34 @@ def create_app(root=Path("data")):
         question: str = Body(embed=True, min_length=1, max_length=4096),
         stream: bool = False,
     ):
-        with lock:
-            p, prompt, sources = retrieve(ws, question)
-        return respond(ws, question, stream, p, prompt, sources)
+        p, result = retrieve(ws, question, "dense")
+        return respond(ws, question, stream, p, result["prompt"], result["sources"])
 
-    def retrieve(ws, question):
-        p = space(ws)
-        prompt = "Вопрос: " + question + "\nИсточники:\n"
-        budget = p.context - p.answer - 256 - len(p.prompt.encode())
-        if len(prompt.encode()) > budget:
-            raise HTTPException(422, "Недостаточно места для вопроса")
-        sources = []
+    @app.post("/spaces/{ws}/playground")
+    def playground(
+        ws: str,
+        question: str = Body(min_length=1, max_length=4096),
+        strategy: Literal["dense", "hybrid", "rerank"] = Body(default="dense"),
+    ):
+        return retrieve(ws, question, strategy)[1]
+
+    def retrieve(ws, question, strategy):
         with lock:
+            p = space(ws)
             ready = [
                 r[0]
                 for r in sql("select id from docs where ws=? and status='ready'", ws)
             ]
-            if ready:
-                q = embedder(p).encode_query(question, normalize_embeddings=p.normalize)
-                hits = vectors.query_points(
-                    f"ws_{ws}_v{active(ws)}",
-                    query=q.tolist(),
-                    limit=p.search_k,
-                    query_filter=models.Filter(
-                        must=[
-                            models.FieldCondition(
-                                key="doc", match=models.MatchAny(any=ready)
-                            )
-                        ]
-                    ),
-                ).points
-                for hit in hits:
-                    row = hit.payload
-                    line = f"[{len(sources) + 1}] {row['text']}\n"
-                    if len((prompt + line).encode()) <= budget:
-                        prompt += line
-                        url = f"/spaces/{ws}/documents/{row['doc']}/pages/{row['page']}"
-                        sources.append(dict(row, url=url, score=hit.score))
-                    if len(sources) == p.top_n:
-                        break
-
-        return p, prompt, sources
+            return p, search(
+                vectors,
+                f"ws_{ws}_v{active(ws)}",
+                ready,
+                embedder(p) if ready else None,
+                p,
+                question,
+                strategy,
+                ws,
+            )
 
     def respond(ws, question, stream, p, prompt, sources):
         def events():

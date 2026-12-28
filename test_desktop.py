@@ -119,6 +119,20 @@ def test_desktop(tmp_path, monkeypatch):
         assert any("Нет подтверждений" in w.text() for w in win.findChildren(QLabel))
         click("Пространства")
         click("Чат")
+        click("Проверка поиска")
+        win.scroll.widget().findChild(QLineEdit).setText("Орион")
+        click("Проверить")
+        assert any(
+            "Нет доступных фрагментов" in w.text()
+            for w in win.scroll.widget().findChildren(QLabel)
+        )
+        click("К чату")
+        click("Оценка качества")
+        click("Позиции эталонных страниц")
+        assert any(
+            "позиция" in w.text() and w.isVisible()
+            for w in win.scroll.widget().findChildren(QLabel)
+        )
         win.close()
     finally:
         server.should_exit = True

@@ -92,6 +92,7 @@ class Window(QWidget):
             ("Пространства", self.home),
             ("Базы знаний", self.bases),
             ("Модели", self.models),
+            ("Оценка качества", self.quality),
         ]:
             nav.addWidget(button(title, fn, title == "Пространства"))
         nav.addStretch()
@@ -282,6 +283,62 @@ class Window(QWidget):
 
         self.request("/models", show)
 
+    def quality(self):
+        box = self.page()
+        box.addWidget(label("Оценка качества", "title"))
+        box.addWidget(
+            label(
+                "Синтетический тест · одна эталонная страница на вопрос. Результаты не относятся к вашим документам.",
+                "muted",
+            )
+        )
+        try:
+            report = json.loads(Path("benchmark.json").read_text(encoding="utf-8"))
+            answers = report["dense_answers"]
+            names = {"dense": "Dense", "hybrid": "Hybrid", "rerank": "Hybrid + Rerank"}
+            for key, caption in names.items():
+                r = report["results"][key]
+                panel, body = card()
+                body.addWidget(label(caption, "title"))
+                body.addWidget(
+                    label(
+                        f"Recall@5   {r['recall5']:.1%}       MRR   {r['mrr']:.3f}       Медиана поиска   {r['median_ms']:.2f} мс"
+                    )
+                )
+                detail = label(
+                    "\n".join(
+                        f"{row['question']}   ·   стр. {row['gold']}   ·   позиция {row['ranking'].index(row['gold']) + 1 if row['gold'] in row['ranking'] else '—'}"
+                        for row in r["rows"]
+                    )
+                )
+                detail.hide()
+                body.addWidget(
+                    button(
+                        "Позиции эталонных страниц",
+                        lambda d=detail: d.setVisible(not d.isVisible()),
+                    )
+                )
+                body.addWidget(detail)
+                box.addWidget(panel)
+            box.addWidget(
+                label(
+                    f"Код и ссылки совпали · Dense   {sum(a['supported'] for a in answers)} из {len(answers)}",
+                    "title",
+                )
+            )
+            for a in answers:
+                box.addWidget(
+                    label(
+                        f"{a['question']}   ·   эталон {a['expected']}\n{a['answer']}"
+                    )
+                )
+        except (OSError, ValueError, TypeError, KeyError):
+            box.addWidget(
+                label(
+                    "Нет корректного отчёта. Запустите python -m krag.evaluate из каталога проекта."
+                )
+            )
+
     def docs(self, s):
         self.ws = s
         path = "/spaces/" + s["id"]
@@ -373,6 +430,103 @@ class Window(QWidget):
             message=f"Индексация · {Path(paths[0]).name} · осталось файлов: {len(paths)}",
         )
 
+    def playground(self, s, question="", mode=0, result=None):
+        box = self.page()
+        header = QHBoxLayout()
+        header.addWidget(label("Проверка поиска   /   " + s["name"], "title"), 1)
+        header.addWidget(button("К чату", lambda: self.chat(s)))
+        box.addLayout(header)
+        panel, controls = card()
+        box.addWidget(panel)
+        line = QLineEdit(question)
+        line.setPlaceholderText("Введите вопрос по документам")
+        controls.addWidget(line)
+        row = QHBoxLayout()
+        controls.addLayout(row)
+        choice = QComboBox()
+        choice.addItems(["Dense", "Hybrid · BM25 + RRF", "Hybrid + Rerank · mMARCO"])
+        choice.setCurrentIndex(mode)
+        row.addWidget(choice)
+        row.addWidget(label("Без генерации и записи в историю", "muted"), 1)
+
+        def run():
+            q = line.text().strip()
+            i = choice.currentIndex()
+            if q:
+                self.request(
+                    "/spaces/" + s["id"] + "/playground",
+                    lambda r: self.playground(s, q, i, r),
+                    {"question": q, "strategy": ["dense", "hybrid", "rerank"][i]},
+                    message="Поиск фрагментов…",
+                )
+
+        row.addWidget(button("Проверить", run, True))
+        line.returnPressed.connect(run)
+        line.setFocus()
+        if result is None:
+            return
+        names = dict(
+            embedding="Векторизация",
+            dense="Dense",
+            hybrid="BM25 + RRF",
+            rerank="Ранжирование",
+            context="Контекст",
+            total="Всего",
+        )
+        box.addWidget(label(choice.currentText() + "   ·   " + question))
+        box.addWidget(
+            label(
+                "     ".join(f"{names[k]}  {v:g} мс" for k, v in result["ms"].items()),
+                "muted",
+            )
+        )
+        prompt = label(result["system"] + "\n\n" + result["prompt"])
+        prompt.hide()
+        box.addWidget(
+            button(
+                f"Промпт   ·   фрагментов в контексте: {len(result['sources'])}",
+                lambda: prompt.setVisible(not prompt.isVisible()),
+            )
+        )
+        box.addWidget(prompt)
+        if not result["candidates"]:
+            box.addWidget(
+                label("Нет доступных фрагментов. Добавьте PDF с текстовым слоем.")
+            )
+        for rank, src in enumerate(result["candidates"], 1):
+            widget, body = card()
+            box.addWidget(widget)
+            info = QHBoxLayout()
+            body.addLayout(info)
+            tag = (
+                f"В контексте [{src['citation']}]"
+                if "citation" in src
+                else "Вне контекста"
+            )
+            info.addWidget(
+                label(
+                    f"{rank}.  {src['name']}   ·   фрагмент {src['number']}   ·   {src['tokens']} ток.   ·   {tag}"
+                ),
+                1,
+            )
+            info.addWidget(
+                button(
+                    f"Стр. {src['page']}",
+                    lambda src=src: self.request(src["url"], self.preview),
+                )
+            )
+            body.addWidget(label(src["text"]))
+            body.addWidget(
+                label(
+                    "     ".join(
+                        f"{key.upper()}  {src[key]:.5f}"
+                        for key in ["cosine", "bm25", "rrf", "rerank"]
+                        if key in src
+                    ),
+                    "muted",
+                )
+            )
+
     def chat(self, s):
         path = "/spaces/" + s["id"]
 
@@ -380,6 +534,7 @@ class Window(QWidget):
             box = self.page()
             header = QHBoxLayout()
             header.addWidget(label(s["name"], "title"))
+            header.addWidget(button("Проверка поиска", lambda: self.playground(s)))
             header.addWidget(button("Документы", lambda: self.docs(s)))
             box.addLayout(header)
             for item in messages:

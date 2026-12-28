@@ -85,6 +85,14 @@ def test_local(tmp_path, monkeypatch):
         assert "".join(e["delta"] for e in events[:-1]) == events[-1]["answer"]
         assert events[-1]["sources"][0]["url"] == url
         assert len(client.get(a + "/messages").json()) == 2
+        for strategy in ("dense", "hybrid"):
+            result = client.post(
+                a + "/playground", json=dict(q, strategy=strategy)
+            ).json()
+            assert result["sources"][0]["url"] == url
+            assert "75429" in result["prompt"]
+            assert result["candidates"][0]["citation"] == 1
+        assert len(client.get(a + "/messages").json()) == 2
         with pymupdf.open() as pdf:
             pdf.new_page().insert_text(
                 (70, 70), "The project Orion launch code is 36812."
