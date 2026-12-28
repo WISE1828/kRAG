@@ -5,14 +5,24 @@ from krag.profile import SpaceProfile
 
 
 def profile(**changes):
-    return SpaceProfile(**({"name": " Docs ", "model": "qwen2:7b",
-                            "embedding": "local"} | changes))
+    return SpaceProfile(
+        **({"name": " Docs ", "model": "qwen2:7b", "embedding": "local"} | changes)
+    )
 
 
-@pytest.mark.parametrize("changes", [
-    {"name": " "}, {"overlap": -1}, {"overlap": 512}, {"top_n": 11},
-    {"answer": 8192}, {"top_p": 1.1}, {"batch": 0}, {"provider": "cloud"},
-])
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"name": " "},
+        {"overlap": -1},
+        {"overlap": 512},
+        {"top_n": 11},
+        {"answer": 8192},
+        {"top_p": 1.1},
+        {"batch": 0},
+        {"provider": "cloud"},
+    ],
+)
 def test_limits(changes):
     with pytest.raises(ValidationError):
         profile(**changes)

@@ -42,5 +42,8 @@ def installed_models() -> list[str]:
     with httpx.Client(base_url="http://127.0.0.1:11434", trust_env=False) as client:
         response = client.get("/api/tags")
         response.raise_for_status()
-        return [item["name"] for item in response.json()["models"]
-                if not item["name"].endswith(":cloud") and not item.get("remote_host")]
+        return [
+            item["name"]
+            for item in response.json()["models"]
+            if not item["name"].endswith(":cloud") and not item.get("remote_host")
+        ]
