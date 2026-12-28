@@ -5,3 +5,5 @@ Frame 1 остаётся заглавным экраном Digital Draft. Пла
 В настольной Figma откройте Plugins → Development → Import plugin from manifest и выберите manifest.json из этой папки. В файле с правом редактирования запустите «kRAG — мастер пространства» из Development.
 
 Проверка структуры без Figma — node --test figma/wizard.test.js. Шрифты и переносы проверяются в редакторе.
+
+[Семь экранов в Digital Draft](https://www.figma.com/design/8z0ilUnw4eV0PM9vU9p9NU/Digital-Draft?node-id=2054-103) размещены отдельными группами на странице kRAG · Создание пространства. Frame 1 на исходной странице — главная с карточками пространств.
