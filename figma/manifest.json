@@ -1,0 +1,8 @@
+{
+  "name": "kRAG — мастер пространства",
+  "api": "1.0.0",
+  "main": "wizard.js",
+  "editorType": ["figma"],
+  "documentAccess": "dynamic-page",
+  "networkAccess": {"allowedDomains": ["none"]}
+}
