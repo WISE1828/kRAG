@@ -6,6 +6,7 @@ from threading import RLock
 from uuid import uuid4
 
 import httpx
+from fastapi.responses import StreamingResponse
 import pymupdf
 from fastapi import FastAPI, HTTPException, Response, UploadFile, Body
 from qdrant_client import QdrantClient, models
@@ -66,6 +67,29 @@ def create_app(root=Path("data")):
             return installed_models()
         except httpx.HTTPError as e:
             raise HTTPException(503, "Ollama недоступна") from e
+
+    @app.get("/spaces")
+    def spaces():
+        return [
+            dict(id=k, **json.loads(v))
+            for k, v in sql("select id,profile from spaces order by rowid desc")
+        ]
+
+    @app.get("/spaces/{ws}/messages")
+    def messages(ws: str):
+        return [
+            dict(question=q, **json.loads(v))
+            for q, v in sql(
+                "select question,result from messages where ws=? order by rowid", ws
+            )
+        ]
+
+    @app.get("/spaces/{ws}/documents")
+    def documents(ws: str):
+        return [
+            dict(id=k, name=n, status=s)
+            for k, n, s in sql("select id,name,status from docs where ws=?", ws)
+        ]
 
     @app.post("/spaces")
     def create(p: SpaceProfile):
@@ -169,7 +193,11 @@ def create_app(root=Path("data")):
         raise HTTPException(404, "Страница не найдена")
 
     @app.post("/spaces/{ws}/ask")
-    def ask(ws: str, question: str = Body(embed=True, min_length=1, max_length=4096)):
+    def ask(
+        ws: str,
+        question: str = Body(embed=True, min_length=1, max_length=4096),
+        stream: bool = False,
+    ):
         p = space(ws)
         prompt = "Вопрос: " + question + "\nИсточники:\n"
         budget = p.context - p.answer - 256 - len(p.prompt.encode())
@@ -204,18 +232,35 @@ def create_app(root=Path("data")):
                         sources.append(dict(row, url=url, score=hit.score))
                     if len(sources) == p.top_n:
                         break
-        try:
-            answer = (
-                generate(p, prompt) if sources else "Нет подтверждений в базе знаний."
+
+        def events():
+            answer = ""
+            try:
+                for part in (
+                    generate(p, prompt)
+                    if sources
+                    else ["Нет подтверждений в базе знаний."]
+                ):
+                    answer += part
+                    yield {"delta": part}
+            except (httpx.HTTPError, ValueError, KeyError):
+                yield {"error": "Проверьте подключение к Ollama и выбранную модель"}
+                return
+            result = dict(answer=answer, sources=sources)
+            sql("insert into messages values (?,?,?)", ws, question, json.dumps(result))
+            yield result
+
+        if stream:
+            return StreamingResponse(
+                (json.dumps(x) + "\n" for x in events()),
+                media_type="application/x-ndjson",
             )
-        except httpx.HTTPError as e:
-            raise HTTPException(503, "Ошибка Ollama") from e
-        result = dict(answer=answer, sources=sources)
-        sql("insert into messages values (?,?,?)", ws, question, json.dumps(result))
+        for result in events():
+            if "error" in result:
+                raise HTTPException(503, result["error"])
         return result
 
     return app
 
 
 app = create_app()
-

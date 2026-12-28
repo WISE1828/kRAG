@@ -45,3 +45,12 @@ def test_local(tmp_path):
         assert client.get(url).content.startswith(b"\x89PNG")
         assert client.get(url.replace(a, b)).status_code == 404
         assert "75429" in r.json()["answer"]
+        import json
+
+        events = [
+            json.loads(line)
+            for line in client.post(a + "/ask?stream=true", json=q).iter_lines()
+        ]
+        assert "".join(e["delta"] for e in events[:-1]) == events[-1]["answer"]
+        assert events[-1]["sources"][0]["url"] == url
+        assert len(client.get(a + "/messages").json()) == 2
