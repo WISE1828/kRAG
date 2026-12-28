@@ -28,6 +28,11 @@ def test_desktop(tmp_path, monkeypatch):
         def get_embedding_dimension(self):
             return 384
 
+        def encode_document(self, texts, **kwargs):
+            import numpy as np
+
+            return np.ones((len(texts), 384))
+
     monkeypatch.setattr(api, "encoder", lambda *a: Model())
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
     app = QApplication.instance() or QApplication([])
@@ -76,6 +81,38 @@ def test_desktop(tmp_path, monkeypatch):
         for _ in range(6):
             click("Далее")
         click("Создать пространство")
+        import pymupdf
+        from PySide6.QtWidgets import QMessageBox, QSpinBox
+        from PySide6.QtCore import QTimer
+
+        monkeypatch.setattr(api, "chunks", lambda text, *args: [(text, 1)])
+        path = tmp_path / "test.pdf"
+        with pymupdf.open() as pdf:
+            pdf.new_page().insert_text((70, 70), "Orion")
+            pdf.save(path)
+        win.upload(win.ws, [str(path)])
+        wait()
+        win.scroll.widget().findChildren(QSpinBox)[0].setValue(96)
+        click("Перестроить индекс")
+        assert win.ws["chunk_size"] == 96
+
+        def confirm():
+            dialog = app.activeModalWidget()
+            next(
+                b
+                for b in dialog.buttons()
+                if dialog.buttonRole(b) == QMessageBox.DestructiveRole
+            ).click()
+
+        delete = next(
+            b
+            for b in win.scroll.widget().findChildren(QPushButton)
+            if b.text() == "Удалить"
+        )
+        QTimer.singleShot(0, confirm)
+        delete.click()
+        wait()
+        assert not win.scroll.widget().findChildren(QSpinBox)
         click("Открыть чат")
         win.scroll.widget().findChild(QLineEdit).setText("Привет")
         click("Отправить")

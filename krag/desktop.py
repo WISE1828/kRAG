@@ -124,7 +124,14 @@ class Window(QWidget):
         return self.layoutbox
 
     def request(
-        self, path, done, payload=None, file=None, delta=None, message="Загрузка…"
+        self,
+        path,
+        done,
+        payload=None,
+        file=None,
+        delta=None,
+        message="Загрузка…",
+        delete=False,
     ):
         self.retry.hide()
         self.status.setText(message)
@@ -132,7 +139,9 @@ class Window(QWidget):
         self.setDisabled(True)
         req = QNetworkRequest(QUrl(self.base + path))
         req.setTransferTimeout(300000)
-        if file:
+        if delete:
+            reply = self.net.deleteResource(req)
+        elif file:
             multi = QHttpMultiPart(QHttpMultiPart.FormDataType)
             part = QHttpPart()
             part.setRawHeader(
@@ -202,7 +211,9 @@ class Window(QWidget):
             except ValueError as e:
                 self.error(
                     str(e),
-                    lambda: self.request(path, done, payload, file, delta, message),
+                    lambda: self.request(
+                        path, done, payload, file, delta, message, delete
+                    ),
                 )
                 return
             done(result)
@@ -273,6 +284,52 @@ class Window(QWidget):
 
     def docs(self, s):
         self.ws = s
+        path = "/spaces/" + s["id"]
+
+        def remove(doc):
+            from PySide6.QtWidgets import QMessageBox
+
+            confirm = QMessageBox(self)
+            confirm.setWindowTitle("Удаление документа")
+            confirm.setTextFormat(Qt.PlainText)
+            confirm.setText(
+                f"Удалить «{doc['name']}» из пространства «{s['name']}»?\n\nКопия PDF и фрагменты в индексе будут удалены. Исходный файл и история чата останутся."
+            )
+            yes = confirm.addButton("Удалить", QMessageBox.DestructiveRole)
+            cancel = confirm.addButton("Отмена", QMessageBox.RejectRole)
+            confirm.setDefaultButton(cancel)
+            confirm.exec()
+            if confirm.clickedButton() == yes:
+                self.request(
+                    path + "/documents/" + doc["id"],
+                    lambda _: self.docs(s),
+                    delete=True,
+                    message="Удаление документа…",
+                )
+
+        def rebuild():
+            opts = {"chunk_size": size.value(), "overlap": overlap.value()}
+            if opts["overlap"] >= opts["chunk_size"]:
+                self.status.setText("Перекрытие должно быть меньше размера фрагмента")
+                return
+
+            def finish(result):
+                s.update(opts)
+                self.docs(s)
+
+            self.request(
+                path + "/reindex",
+                finish,
+                opts,
+                message="Сборка и проверка нового индекса…",
+            )
+
+        size = QSpinBox()
+        overlap = QSpinBox()
+        size.setRange(1, 126)
+        overlap.setRange(0, 125)
+        size.setValue(s["chunk_size"])
+        overlap.setValue(s["overlap"])
 
         def show(items):
             box = self.page()
@@ -283,7 +340,19 @@ class Window(QWidget):
                     "indexing": "Индексация",
                     "failed": "Ошибка",
                 }.get(d["status"])
-                box.addWidget(label(d["name"] + "   ·   " + status))
+                row = QHBoxLayout()
+                row.addWidget(label(d["name"] + "   ·   " + status), 1)
+                row.addWidget(button("Удалить", lambda d=d: remove(d)))
+                box.addLayout(row)
+            if any(d["status"] == "ready" for d in items):
+                panel, content = card()
+                content.addWidget(label("Параметры индекса", "title"))
+                fields = QFormLayout()
+                fields.addRow("Размер фрагмента в токенах", size)
+                fields.addRow("Перекрытие", overlap)
+                content.addLayout(fields)
+                content.addWidget(button("Перестроить индекс", rebuild))
+                box.addWidget(panel)
             box.addWidget(button("Добавить PDF", lambda: self.upload(s), True))
             box.addWidget(button("Открыть чат", lambda: self.chat(s)))
 
